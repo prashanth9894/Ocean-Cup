@@ -71,7 +71,8 @@ jobs:
             container=$(docker run -d --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 128m --pids-limit 60 -p 127.0.0.1::8080 "cp-check:$GITHUB_SHA")
             trap 'docker stop "$container" >/dev/null' EXIT
             addr=$(docker port "$container" 8080/tcp)
-            curl --silent --show-error --fail --retry 6 --retry-connrefused "http://$addr/" | cmp - "$RUNNER_TEMP/static/index.html"
+            curl --silent --show-error --fail --retry 8 --retry-all-errors --retry-delay 1 --max-time 5 -o "$RUNNER_TEMP/served.html" "http://$addr/"
+            cmp "$RUNNER_TEMP/served.html" "$RUNNER_TEMP/static/index.html"
           else
             echo "Expected a Dockerfile or published static site."
             exit 1
