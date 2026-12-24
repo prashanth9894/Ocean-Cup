@@ -1,0 +1,58 @@
+name: CloudPilot branch checks
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: cloudpilot-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Build in the disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f Dockerfile ]]; then
+            test ! -L Dockerfile
+            docker buildx build --pull --no-cache --load --tag "cp-check:$GITHUB_SHA" .
+            docker image inspect "cp-check:$GITHUB_SHA" --format '{{.Id}}'
+          elif [[ -f index.html ]]; then
+            python -I - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import unquote, urlsplit
+          root = Path.cwd()
+          missing = set()
+          class Links(HTMLParser):
+              def handle_starttag(self, tag, attrs):
+                  values = dict(attrs)
+                  key = "href" if tag == "link" else "src"
+                  if tag not in {"img", "script", "link", "source"} or not values.get(key):
+                      return
+                  url = urlsplit(values[key])
+                  if url.scheme or url.netloc or not url.path:
+                      return
+                  child = (root / unquote(url.path).lstrip("/")).resolve()
+                  if not child.is_relative_to(root) or not child.is_file():
+                      missing.add(url.path)
+          html = root / "index.html"
+          if html.is_symlink() or not html.stat().st_size:
+              raise SystemExit("Invalid index.html")
+          Links().feed(html.read_text(encoding="utf-8"))
+          if missing:
+              raise SystemExit(f"Missing static dependencies: {sorted(missing)!r}")
+          PY
+          else
+            echo "Expected a Dockerfile or published static site."
+            exit 1
+          fi
